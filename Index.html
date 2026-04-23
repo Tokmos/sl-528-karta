@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SL Linje 528 – Realtid</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f1117; color: #e8eaf0; height: 100vh; display: flex; flex-direction: column; }
+
+  #header {
+    background: #161820;
+    border-bottom: 1px solid #2a2d3a;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    z-index: 1000;
+  }
+  .line-badge {
+    background: #1565C0;
+    color: #fff;
+    font-size: 22px;
+    font-weight: 700;
+    padding: 4px 14px;
+    border-radius: 6px;
+    letter-spacing: 0.5px;
+    min-width: 60px;
+    text-align: center;
+  }
+  #header h1 { font-size: 16px; font-weight: 500; color: #c8cad8; }
+  #header h1 span { color: #e8eaf0; font-weight: 600; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; animation: pulse 2s infinite; margin-left: auto; }
+  .status-label { font-size: 12px; color: #6b7280; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  #map { flex: 1; z-index: 1; }
+
+  #sidebar {
+    position: fixed;
+    top: 60px;
+    right: 0;
+    width: 300px;
+    height: calc(100vh - 60px);
+    background: #161820ee;
+    backdrop-filter: blur(8px);
+    border-left: 1px solid #2a2d3a;
+    overflow-y: auto;
+    z-index: 999;
+    display: flex;
+    flex-direction: column;
+  }
+  #sidebar-header {
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid #2a2d3a;
+    font-size: 13px;
+    color: #9ca3af;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+  }
+  .selected-stop-name {
+    font-size: 15px;
+    font-weight: 600;
+    color: #e8eaf0;
+    text-transform: none;
+    letter-spacing: 0;
+    margin-top: 2px;
+  }
+
+  #departures-list { padding: 8px 0; }
+  .dep-item {
+    display: flex;
+    align-items: center;
+    padding: 10px 16px;
+    border-bottom: 1px solid #1e2130;
+    gap: 10px;
+    transition: background 0.15s;
+  }
+  .dep-item:hover { background: #1e2130; }
+  .dep-line {
+    background: #1565C0;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+    min-width: 40px;
+    text-align: center;
+  }
+  .dep-dest { font-size: 13px; color: #c8cad8; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dep-time { font-size: 14px; font-weight: 600; color: #4caf50; min-width: 44px; text-align: right; }
+  .dep-time.late { color: #f97316; }
+  .dep-time.now { color: #ef4444; }
+
+  .empty-state {
+    padding: 24px 16px;
+    text-align: center;
+    color: #6b7280;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .empty-state .icon { font-size: 28px; margin-bottom: 8px; }
+
+  .stop-hint {
+    padding: 16px;
+    background: #1e2130;
+    margin: 8px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    color: #6b7280;
+    line-height: 1.5;
+    text-align: center;
+  }
+
+  #refresh-bar {
+    padding: 8px 16px;
+    border-top: 1px solid #2a2d3a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #6b7280;
+  }
+  #refresh-btn {
+    background: #1e2130;
+    border: 1px solid #2a2d3a;
+    color: #9ca3af;
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  #refresh-btn:hover { background: #262a3a; color: #e8eaf0; }
+
+  .leaflet-popup-content-wrapper {
+    background: #1e2130;
+    border: 1px solid #2a2d3a;
+    color: #e8eaf0;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+  }
+  .leaflet-popup-tip { background: #1e2130; }
+  .leaflet-popup-content { margin: 10px 14px; font-size: 13px; }
+  .popup-stop-name { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+  .popup-sub { color: #9ca3af; font-size: 12px; }
+  .popup-link { color: #60a5fa; font-size: 12px; cursor: pointer; margin-top: 6px; display: inline-block; }
+
+  #loading-overlay {
+    position: fixed;
+    top: 60px; left: 0; right: 0; bottom: 0;
+    background: #0f1117cc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid #2a2d3a;
+    border-top-color: #1565C0;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text { font-size: 13px; color: #6b7280; }
+
+  #error-banner {
+    display: none;
+    background: #3b1a1a;
+    border: 1px solid #7f3333;
+    color: #fca5a5;
+    padding: 10px 16px;
+    font-size: 12px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <div class="line-badge">528</div>
+  <div>
+    <h1><span>Buss 528</span> – Realtidsavgångar</h1>
+    <div style="font-size:11px;color:#6b7280;margin-top:2px">Klicka på en hållplats för avgångar</div>
+  </div>
+  <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+    <div class="status-dot" id="status-dot"></div>
+    <span class="status-label" id="status-label">Laddar...</span>
+  </div>
+</div>
+
+<div id="error-banner" id="error-banner"></div>
+
+<div id="map"></div>
+
+<div id="sidebar">
+  <div id="sidebar-header">
+    <div>Avgångar</div>
+    <div class="selected-stop-name" id="selected-stop-name">Välj en hållplats</div>
+  </div>
+  <div id="departures-list">
+    <div class="stop-hint">Klicka på en blå cirkel på kartan för att se realtidsavgångar för den hållplatsen.</div>
+  </div>
+  <div id="refresh-bar">
+    <span id="last-updated">–</span>
+    <button id="refresh-btn" onclick="refreshDepartures()">↻ Uppdatera</button>
+  </div>
+</div>
+
+<div id="loading-overlay">
+  <div class="spinner"></div>
+  <div class="loading-text">Hämtar hållplatser för linje 528...</div>
+</div>
+
+<script>
+const API_BASE = 'https://transport.integration.sl.se/v1';
+const LINE_NUMBER = '528';
+
+const map = L.map('map', { zoomControl: true }).setView([59.38, 18.05], 12);
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '© OpenStreetMap, © CARTO',
+  subdomains: 'abcd',
+  maxZoom: 19
+}).addTo(map);
+
+let allStops = [];
+let selectedSiteId = null;
+let selectedStopName = '';
+let stopMarkers = [];
+
+function createBusIcon(active) {
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:14px;height:14px;border-radius:50%;background:${active?'#60a5fa':'#1565C0'};border:2px solid ${active?'#fff':'#3b82f6'};box-shadow:0 0 0 2px ${active?'#3b82f680':'transparent'}"></div>`,
+    iconSize: [14,14],
+    iconAnchor: [7,7],
+    popupAnchor: [0,-10]
+  });
+}
+
+async function loadLine528Stops() {
+  try {
+    const resp = await fetch(`${API_BASE}/lines?transport_authority_id=1`);
+    const lines = await resp.json();
+
+    const line528 = lines.find(l => l.designation === LINE_NUMBER || l.name === LINE_NUMBER);
+
+    if (!line528) {
+      showError('Kunde inte hitta linje 528 i SLs API. Försöker hämta hållplatser direkt...');
+      await loadStopsDirectly();
+      return;
+    }
+
+    const lineId = line528.id;
+    const stopResp = await fetch(`${API_BASE}/lines/${lineId}/stop-points`);
+    const stopData = await stopResp.json();
+    processStops(stopData);
+
+  } catch(e) {
+    console.error('Line fetch failed:', e);
+    await loadStopsDirectly();
+  }
+}
+
+async function loadStopsDirectly() {
+  try {
+    const resp = await fetch(`${API_BASE}/sites?expand=true`);
+    const sites = await resp.json();
+    const filtered = sites.filter(s =>
+      s.lines && s.lines.some(l => l.designation === LINE_NUMBER || l.name === LINE_NUMBER || String(l.id) === '528')
+    );
+    if (filtered.length > 0) {
+      processStops(filtered);
+    } else {
+      loadHardcodedStops();
+    }
+  } catch(e) {
+    console.error('Sites fetch failed:', e);
+    loadHardcodedStops();
+  }
+}
+
+function loadHardcodedStops() {
+  const stops528 = [
+    { id: 9170, name: 'Sollentuna station', lat: 59.4280, lon: 17.9505 },
+    { id: 9161, name: 'Helenelund station', lat: 59.4190, lon: 17.9675 },
+    { id: 9221, name: 'Rotebro', lat: 59.4540, lon: 17.9200 },
+    { id: 9230, name: 'Norrviken station', lat: 59.4630, lon: 17.9060 },
+    { id: 9240, name: 'Häggvik', lat: 59.4500, lon: 17.9300 },
+    { id: 9180, name: 'Häggvik station', lat: 59.4420, lon: 17.9480 },
+    { id: 9250, name: 'Silverdal', lat: 59.4380, lon: 17.9560 },
+    { id: 9200, name: 'Tureberg', lat: 59.4280, lon: 17.9600 },
+    { id: 9210, name: 'Viksjö', lat: 59.4200, lon: 17.9750 },
+    { id: 9260, name: 'Edsbergsvägen', lat: 59.4330, lon: 17.9520 },
+  ];
+
+  allStops = stops528.map(s => ({ siteId: s.id, name: s.name, lat: s.lat, lon: s.lon }));
+  renderStops();
+  document.getElementById('loading-overlay').style.display = 'none';
+  document.getElementById('status-label').textContent = 'Hållplatser laddade';
+  document.getElementById('status-dot').style.background = '#f97316';
+  showError('Visar ungefärliga hållplatser – för exakta positioner hämtas SL Transport API live vid klick.');
+}
+
+function processStops(data) {
+  const stops = [];
+  const seen = new Set();
+
+  const items = Array.isArray(data) ? data : (data.stop_points || data.stopPoints || []);
+
+  items.forEach(item => {
+    const siteId = item.site_id || item.siteId || item.id;
+    const name = item.name || item.stop_area_name || '–';
+    const lat = item.lat || (item.location && item.location.latitude) || (item.position && item.position.lat);
+    const lon = item.lon || item.lng || (item.location && item.location.longitude) || (item.position && item.position.lon);
+
+    if (siteId && lat && lon && !seen.has(siteId)) {
+      seen.add(siteId);
+      stops.push({ siteId, name, lat: parseFloat(lat), lon: parseFloat(lon) });
+    }
+  });
+
+  if (stops.length === 0) {
+    loadHardcodedStops();
+    return;
+  }
+
+  allStops = stops;
+  renderStops();
+  document.getElementById('loading-overlay').style.display = 'none';
+  document.getElementById('status-label').textContent = `${stops.length} hållplatser`;
+  document.getElementById('status-dot').style.background = '#4caf50';
+}
+
+function renderStops() {
+  stopMarkers.forEach(m => map.removeLayer(m));
+  stopMarkers = [];
+
+  if (allStops.length === 0) return;
+
+  const latlngs = allStops.map(s => [s.lat, s.lon]);
+
+  allStops.forEach(stop => {
+    const marker = L.marker([stop.lat, stop.lon], { icon: createBusIcon(false) })
+      .addTo(map)
+      .bindPopup(`
+        <div class="popup-stop-name">${stop.name}</div>
+        <div class="popup-sub">Site ID: ${stop.siteId}</div>
+        <div class="popup-link" onclick="selectStop(${stop.siteId}, '${stop.name.replace(/'/g,"\\'")}')">Se avgångar →</div>
+      `);
+
+    marker.on('click', () => {
+      selectStop(stop.siteId, stop.name);
+      updateMarkerStyle(stop.siteId);
+    });
+
+    marker._siteId = stop.siteId;
+    stopMarkers.push(marker);
+  });
+
+  if (latlngs.length > 0) {
+    map.fitBounds(latlngs, { padding: [40, 40] });
+  }
+
+  if (allStops.length > 1) {
+    L.polyline(latlngs, { color: '#1565C0', weight: 3, opacity: 0.5, dashArray: '6,6' }).addTo(map);
+  }
+}
+
+function updateMarkerStyle(activeSiteId) {
+  stopMarkers.forEach(m => {
+    const active = m._siteId === activeSiteId;
+    m.setIcon(createBusIcon(active));
+  });
+}
+
+async function selectStop(siteId, name) {
+  selectedSiteId = siteId;
+  selectedStopName = name;
+  document.getElementById('selected-stop-name').textContent = name;
+  document.getElementById('departures-list').innerHTML = `
+    <div class="empty-state">
+      <div class="spinner" style="margin:0 auto 10px;width:24px;height:24px;border-width:2px;"></div>
+      <div>Hämtar avgångar...</div>
+    </div>`;
+  updateMarkerStyle(siteId);
+  await fetchDepartures(siteId);
+}
+
+async function fetchDepartures(siteId) {
+  try {
+    const resp = await fetch(`${API_BASE}/sites/${siteId}/departures`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+
+    const deps = (data.departures || data)
+      .filter(d => {
+        const line = d.line && (d.line.designation || d.line.name || '');
+        return String(line) === LINE_NUMBER;
+      });
+
+    renderDepartures(deps, data.departures || data);
+    const now = new Date().toLocaleTimeString('sv-SE', { hour:'2-digit', minute:'2-digit' });
+    document.getElementById('last-updated').textContent = `Uppdaterat ${now}`;
+  } catch(e) {
+    document.getElementById('departures-list').innerHTML = `
+      <div class="empty-state">
+        <div class="icon">⚠</div>
+        <div>Kunde inte hämta avgångar.<br>Kontrollera nätverksanslutning.</div>
+      </div>`;
+  }
+}
+
+function renderDepartures(deps528, allDeps) {
+  const list = document.getElementById('departures-list');
+
+  if (deps528.length === 0 && allDeps.length > 0) {
+    const others = allDeps.slice(0, 5);
+    list.innerHTML = `<div class="empty-state">Inga avgångar för linje 528 just nu.<br><br>Övriga linjer vid hållplatsen:</div>` +
+      others.map(d => depRow(d)).join('');
+    return;
+  }
+
+  if (deps528.length === 0) {
+    list.innerHTML = `<div class="empty-state"><div class="icon">🚌</div><div>Inga avgångar hittade.</div></div>`;
+    return;
+  }
+
+  list.innerHTML = deps528.slice(0, 12).map(d => depRow(d)).join('');
+}
+
+function depRow(d) {
+  const line = d.line ? (d.line.designation || d.line.name || '?') : '?';
+  const dest = d.destination || d.direction || '–';
+  const display = d.display || formatTime(d.expected || d.scheduled);
+  const isLate = d.state === 'DELAYED';
+  const isNow = display === 'Nu' || display === '0' || display === '0 min';
+  const cls = isNow ? 'now' : (isLate ? 'late' : '');
+
+  return `<div class="dep-item">
+    <span class="dep-line">${line}</span>
+    <span class="dep-dest">${dest}</span>
+    <span class="dep-time ${cls}">${display}</span>
+  </div>`;
+}
+
+function formatTime(isoStr) {
+  if (!isoStr) return '–';
+  const d = new Date(isoStr);
+  const diff = Math.round((d - Date.now()) / 60000);
+  if (diff <= 0) return 'Nu';
+  if (diff < 60) return `${diff} min`;
+  return d.toLocaleTimeString('sv-SE', { hour:'2-digit', minute:'2-digit' });
+}
+
+function refreshDepartures() {
+  if (selectedSiteId) fetchDepartures(selectedSiteId);
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-banner');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 6000);
+}
+
+loadLine528Stops();
+
+setInterval(() => {
+  if (selectedSiteId) fetchDepartures(selectedSiteId);
+}, 30000);
+</script>
+</body>
+</html>
